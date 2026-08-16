@@ -49,10 +49,11 @@ func TestRLS_ApplicationIsolation(t *testing.T) {
 	}
 
 	err = store.WithBypassTx(ctx, pool, func(tx pgx.Tx) error {
-		if err := store.CreateAPIKey(ctx, tx, appA.ID, genA.KeyID, "hash-a", "key-a"); err != nil {
+		if _, _, err := store.CreateAPIKey(ctx, tx, appA.ID, genA.KeyID, "hash-a", "key-a"); err != nil {
 			return err
 		}
-		return store.CreateAPIKey(ctx, tx, appB.ID, genB.KeyID, "hash-b", "key-b")
+		_, _, err := store.CreateAPIKey(ctx, tx, appB.ID, genB.KeyID, "hash-b", "key-b")
+		return err
 	})
 	if err != nil {
 		t.Fatalf("seed api keys: %v", err)
@@ -107,7 +108,8 @@ func TestRLS_BlocksCrossTenantInsert(t *testing.T) {
 	}
 
 	err = store.WithTenantTx(ctx, pool, appA.ID, func(tx pgx.Tx) error {
-		return store.CreateAPIKey(ctx, tx, appB.ID, "should-fail", "hash", "cross-tenant")
+		_, _, err := store.CreateAPIKey(ctx, tx, appB.ID, "should-fail", "hash", "cross-tenant")
+		return err
 	})
 	if err == nil {
 		t.Fatal("expected RLS WITH CHECK to reject an insert for a different application_id")

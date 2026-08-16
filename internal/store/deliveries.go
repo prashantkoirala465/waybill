@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -97,6 +98,91 @@ func ReplayDelivery(ctx context.Context, tx pgx.Tx, applicationID, originalDeliv
 		applicationID, eventID, endpointID,
 	), &d)
 	return d, err
+}
+
+// DeliveryFilter narrows ListDeliveries — zero value means no filter on
+// that field.
+type DeliveryFilter struct {
+	Status     string
+	EndpointID string
+	Limit      int
+}
+
+func ListDeliveries(ctx context.Context, tx pgx.Tx, applicationID string, filter DeliveryFilter) ([]Delivery, error) {
+	query := `SELECT ` + deliveryColumns + ` FROM deliveries WHERE application_id = $1`
+	args := []any{applicationID}
+
+	if filter.Status != "" {
+		args = append(args, filter.Status)
+		query += fmt.Sprintf(" AND status = $%d", len(args))
+	}
+	if filter.EndpointID != "" {
+		args = append(args, filter.EndpointID)
+		query += fmt.Sprintf(" AND endpoint_id = $%d", len(args))
+	}
+	args = append(args, filter.Limit)
+	query += fmt.Sprintf(" ORDER BY created_at DESC LIMIT $%d", len(args))
+
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	deliveries := make([]Delivery, 0, filter.Limit)
+	for rows.Next() {
+		var d Delivery
+		if err := scanDelivery(rows, &d); err != nil {
+			return nil, err
+		}
+		deliveries = append(deliveries, d)
+	}
+	return deliveries, rows.Err()
+}
+
+func GetDelivery(ctx context.Context, tx pgx.Tx, applicationID, deliveryID string) (Delivery, error) {
+	var d Delivery
+	err := scanDelivery(tx.QueryRow(ctx,
+		`SELECT `+deliveryColumns+` FROM deliveries WHERE id = $1 AND application_id = $2`,
+		deliveryID, applicationID,
+	), &d)
+	return d, err
+}
+
+type DeliveryAttempt struct {
+	ID            string
+	DeliveryID    string
+	AttemptNumber int
+	StatusCode    *int
+	Error         *string
+	DurationMs    int
+	AttemptedAt   time.Time
+}
+
+// ListDeliveryAttempts scopes by applicationID directly (delivery_attempts
+// carries its own application_id column, not just a foreign key to
+// deliveries) — same denormalize-for-RLS pattern as deliveries and events,
+// and it's what the table's own tenant_isolation policy checks against.
+func ListDeliveryAttempts(ctx context.Context, tx pgx.Tx, applicationID, deliveryID string) ([]DeliveryAttempt, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT id, delivery_id, attempt_number, status_code, error, duration_ms, attempted_at
+		 FROM delivery_attempts WHERE application_id = $1 AND delivery_id = $2 ORDER BY attempt_number`,
+		applicationID, deliveryID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var attempts []DeliveryAttempt
+	for rows.Next() {
+		var a DeliveryAttempt
+		if err := rows.Scan(&a.ID, &a.DeliveryID, &a.AttemptNumber, &a.StatusCode, &a.Error, &a.DurationMs, &a.AttemptedAt); err != nil {
+			return nil, err
+		}
+		attempts = append(attempts, a)
+	}
+	return attempts, rows.Err()
 }
 
 // CountPendingDeliveries must run inside a bypass transaction — it's a

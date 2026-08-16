@@ -52,7 +52,8 @@ func run() error {
 			return genErr
 		}
 		hashed := auth.HashSecret(generated.SecretPart, cfg.APIKeyPepper)
-		return store.CreateAPIKey(ctx, tx, app.ID, generated.KeyID, hashed, "seed key")
+		_, _, err := store.CreateAPIKey(ctx, tx, app.ID, generated.KeyID, hashed, "seed key")
+		return err
 	})
 	if err != nil {
 		return err

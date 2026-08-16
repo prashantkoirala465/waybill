@@ -44,10 +44,23 @@ func NewRouter(cfg RouterConfig) http.Handler {
 	r.Route("/v1", func(v chi.Router) {
 		v.Use(APIKeyAuth(cfg.DB, cfg.APIKeyPepper))
 		v.Get("/ping", handlePing)
+
 		v.Post("/endpoints", handleCreateEndpoint(cfg.DB, cfg.Blocklist))
+		v.Get("/endpoints", handleListEndpoints(cfg.DB))
+		v.Get("/endpoints/{id}", handleGetEndpoint(cfg.DB))
+		v.Put("/endpoints/{id}", handleUpdateEndpoint(cfg.DB, cfg.Blocklist))
+		v.Delete("/endpoints/{id}", handleDisableEndpoint(cfg.DB))
 		v.Post("/endpoints/{id}/rotate-secret", handleRotateEndpointSecret(cfg.DB))
+
+		v.Post("/api-keys", handleCreateAPIKey(cfg.DB, cfg.APIKeyPepper))
+		v.Get("/api-keys", handleListAPIKeys(cfg.DB))
+		v.Delete("/api-keys/{id}", handleRevokeAPIKey(cfg.DB))
+
 		v.With(ingestLimit).Post("/events", handleIngestEvent(cfg.DB))
 		v.Get("/events", handleListEvents(cfg.DB))
+
+		v.Get("/deliveries", handleListDeliveries(cfg.DB))
+		v.Get("/deliveries/{id}", handleGetDelivery(cfg.DB))
 		v.Post("/deliveries/{id}/replay", handleReplayDelivery(cfg.DB))
 	})
 

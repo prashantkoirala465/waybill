@@ -55,7 +55,8 @@ func TestIngestEvent_FanOutAndIdempotency(t *testing.T) {
 		t.Fatalf("generate api key: %v", err)
 	}
 	err = store.WithBypassTx(ctx, pool, func(tx pgx.Tx) error {
-		return store.CreateAPIKey(ctx, tx, app.ID, generated.KeyID, auth.HashSecret(generated.SecretPart, pepper), "test key")
+		_, _, err := store.CreateAPIKey(ctx, tx, app.ID, generated.KeyID, auth.HashSecret(generated.SecretPart, pepper), "test key")
+		return err
 	})
 	if err != nil {
 		t.Fatalf("create api key: %v", err)

@@ -35,7 +35,8 @@ func setupAppAndKey(t *testing.T, ctx context.Context, pool *pgxpool.Pool, peppe
 		t.Fatalf("generate api key: %v", err)
 	}
 	err = store.WithBypassTx(ctx, pool, func(tx pgx.Tx) error {
-		return store.CreateAPIKey(ctx, tx, app.ID, generated.KeyID, auth.HashSecret(generated.SecretPart, pepper), "test key")
+		_, _, err := store.CreateAPIKey(ctx, tx, app.ID, generated.KeyID, auth.HashSecret(generated.SecretPart, pepper), "test key")
+		return err
 	})
 	if err != nil {
 		t.Fatalf("create api key: %v", err)
