@@ -58,6 +58,9 @@ func TestLoad_Defaults(t *testing.T) {
 		if cfg.WorkerConcurrency != 16 {
 			t.Errorf("WorkerConcurrency = %d, want 16", cfg.WorkerConcurrency)
 		}
+		if cfg.DispatchTimeout != 10*time.Second {
+			t.Errorf("DispatchTimeout = %v, want 10s", cfg.DispatchTimeout)
+		}
 	})
 }
 

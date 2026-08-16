@@ -11,11 +11,9 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/prashantkoirala465/waybill/internal/config"
+	"github.com/prashantkoirala465/waybill/internal/dispatch"
 )
 
-// The dispatch loop itself lands in Phase 3 (internal/dispatch). For now this
-// entrypoint proves the worker process boots, connects to its dependencies,
-// and shuts down cleanly — the same skeleton the dispatch loop will run inside.
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
@@ -56,7 +54,9 @@ func run(logger *slog.Logger) error {
 
 	logger.Info("worker ready", "concurrency", cfg.WorkerConcurrency, "poll_interval", cfg.WorkerPollInterval)
 
-	<-ctx.Done()
+	client := dispatch.NewClient(cfg.DispatchTimeout)
+	runPool(ctx, logger, db, client, cfg.WorkerConcurrency, cfg.WorkerPollInterval)
+
 	logger.Info("worker shutting down")
 	return nil
 }

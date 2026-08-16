@@ -19,6 +19,7 @@ type Config struct {
 	APIAddr              string
 	WorkerPollInterval   time.Duration
 	WorkerConcurrency    int
+	DispatchTimeout      time.Duration
 }
 
 // Load reads configuration from the environment. It silently ignores a
@@ -56,6 +57,12 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.WorkerConcurrency = concurrency
+
+	dispatchTimeout, err := time.ParseDuration(getEnv("WORKER_DISPATCH_TIMEOUT", "10s"))
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid WORKER_DISPATCH_TIMEOUT: %w", err)
+	}
+	cfg.DispatchTimeout = dispatchTimeout
 
 	return cfg, nil
 }
