@@ -61,6 +61,28 @@ func TestLoad_Defaults(t *testing.T) {
 		if cfg.DispatchTimeout != 10*time.Second {
 			t.Errorf("DispatchTimeout = %v, want 10s", cfg.DispatchTimeout)
 		}
+		if cfg.SSRFAllowedCIDRs != "" {
+			t.Errorf("SSRFAllowedCIDRs = %q, want empty (strict by default)", cfg.SSRFAllowedCIDRs)
+		}
+		if cfg.IngestRateCapacity != 50 {
+			t.Errorf("IngestRateCapacity = %v, want 50", cfg.IngestRateCapacity)
+		}
+		if cfg.IngestRatePerSecond != 10 {
+			t.Errorf("IngestRatePerSecond = %v, want 10", cfg.IngestRatePerSecond)
+		}
+	})
+}
+
+func TestLoad_InvalidIngestRateCapacity(t *testing.T) {
+	withEnv(t, map[string]string{
+		"DATABASE_URL":               "postgres://localhost/db",
+		"REDIS_URL":                  "redis://localhost:6379/0",
+		"API_KEY_PEPPER":             "pepper",
+		"INGEST_RATE_LIMIT_CAPACITY": "not-a-number",
+	}, func() {
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error for invalid INGEST_RATE_LIMIT_CAPACITY")
+		}
 	})
 }
 

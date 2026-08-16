@@ -20,6 +20,9 @@ type Config struct {
 	WorkerPollInterval   time.Duration
 	WorkerConcurrency    int
 	DispatchTimeout      time.Duration
+	SSRFAllowedCIDRs     string
+	IngestRateCapacity   float64
+	IngestRatePerSecond  float64
 }
 
 // Load reads configuration from the environment. It silently ignores a
@@ -64,6 +67,20 @@ func Load() (Config, error) {
 	}
 	cfg.DispatchTimeout = dispatchTimeout
 
+	cfg.SSRFAllowedCIDRs = getEnv("SSRF_ALLOWED_CIDRS", "")
+
+	ingestCapacity, err := parseFloatEnv("INGEST_RATE_LIMIT_CAPACITY", 50)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.IngestRateCapacity = ingestCapacity
+
+	ingestPerSecond, err := parseFloatEnv("INGEST_RATE_LIMIT_PER_SECOND", 10)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.IngestRatePerSecond = ingestPerSecond
+
 	return cfg, nil
 }
 
@@ -84,4 +101,16 @@ func parseIntEnv(key string, fallback int) (int, error) {
 		return 0, fmt.Errorf("invalid %s: %w", key, err)
 	}
 	return n, nil
+}
+
+func parseFloatEnv(key string, fallback float64) (float64, error) {
+	v, ok := os.LookupEnv(key)
+	if !ok {
+		return fallback, nil
+	}
+	var f float64
+	if _, err := fmt.Sscanf(v, "%g", &f); err != nil {
+		return 0, fmt.Errorf("invalid %s: %w", key, err)
+	}
+	return f, nil
 }

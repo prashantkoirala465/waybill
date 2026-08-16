@@ -7,11 +7,14 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/prashantkoirala465/waybill/internal/ssrf"
 )
 
 // Result is what a dispatch attempt produced — exactly one of StatusCode (a
 // response was received, even a non-2xx one) or Err (the request never got a
-// response at all: DNS failure, connection refused, timeout).
+// response at all: DNS failure, connection refused, timeout — including one
+// refused by the SSRF-safe dialer).
 type Result struct {
 	StatusCode int
 	Duration   time.Duration
@@ -26,8 +29,24 @@ type Client struct {
 	http *http.Client
 }
 
-func NewClient(timeout time.Duration) *Client {
-	return &Client{http: &http.Client{Timeout: timeout}}
+// NewClient builds a delivery client whose transport dials through
+// ssrf.SafeDialer (checks the resolved IP, not just the hostname, right
+// before connecting — see the ssrf package doc) and never automatically
+// follows redirects. Both matter for the same reason: a receiver's server is
+// attacker-influenced by definition, so nothing about where this client
+// actually ends up connecting can be trusted to registration-time validation
+// alone.
+func NewClient(timeout time.Duration, blocklist *ssrf.Blocklist) *Client {
+	transport := &http.Transport{
+		DialContext: ssrf.SafeDialer(blocklist).DialContext,
+	}
+	return &Client{http: &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}}
 }
 
 // envelope is the wire format a receiver's endpoint actually sees — not the
@@ -39,12 +58,12 @@ type envelope struct {
 	Data json.RawMessage `json:"data"`
 }
 
-// Deliver signs and POSTs one delivery attempt. Redirects are followed by
-// Go's default http.Client behavior here — the zero-redirect policy is a
-// deliberate SSRF defense that lands in Phase 5 alongside the IP-range
-// dialer checks, not a Phase 3 concern.
+// Deliver signs and POSTs one delivery attempt. secrets is usually a single
+// current signing secret; it carries two only during an endpoint's rotation
+// grace window (see store.RotateEndpointSecret and Sign's doc).
 func (c *Client) Deliver(
-	ctx context.Context, deliveryID, eventID, eventType string, payload json.RawMessage, endpointURL, secret string, now time.Time,
+	ctx context.Context, deliveryID, eventID, eventType string, payload json.RawMessage,
+	endpointURL string, secrets []string, now time.Time,
 ) Result {
 	body, err := json.Marshal(envelope{ID: eventID, Type: eventType, Data: payload})
 	if err != nil {
@@ -56,7 +75,7 @@ func (c *Client) Deliver(
 		return Result{Err: err}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(SignatureHeader, Sign(deliveryID, body, secret, now))
+	req.Header.Set(SignatureHeader, Sign(deliveryID, body, secrets, now))
 	req.Header.Set("Waybill-Delivery-Id", deliveryID)
 
 	start := time.Now()

@@ -12,6 +12,7 @@ import (
 
 	"github.com/prashantkoirala465/waybill/internal/config"
 	"github.com/prashantkoirala465/waybill/internal/dispatch"
+	"github.com/prashantkoirala465/waybill/internal/ssrf"
 )
 
 func main() {
@@ -54,7 +55,11 @@ func run(logger *slog.Logger) error {
 
 	logger.Info("worker ready", "concurrency", cfg.WorkerConcurrency, "poll_interval", cfg.WorkerPollInterval)
 
-	client := dispatch.NewClient(cfg.DispatchTimeout)
+	blocklist, err := ssrf.NewBlocklist(cfg.SSRFAllowedCIDRs)
+	if err != nil {
+		return err
+	}
+	client := dispatch.NewClient(cfg.DispatchTimeout, blocklist)
 	runPool(ctx, logger, db, client, cfg.WorkerConcurrency, cfg.WorkerPollInterval)
 
 	logger.Info("worker shutting down")

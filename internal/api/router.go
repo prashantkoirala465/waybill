@@ -8,24 +8,41 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/prashantkoirala465/waybill/internal/ratelimit"
+	"github.com/prashantkoirala465/waybill/internal/ssrf"
 )
 
-func NewRouter(db *pgxpool.Pool, rdb *redis.Client, logger *slog.Logger, apiKeyPepper string) http.Handler {
+type RouterConfig struct {
+	DB                  *pgxpool.Pool
+	Redis               *redis.Client
+	Logger              *slog.Logger
+	APIKeyPepper        string
+	Blocklist           *ssrf.Blocklist
+	IngestRateCapacity  float64
+	IngestRatePerSecond float64
+}
+
+func NewRouter(cfg RouterConfig) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
-	r.Use(requestLogger(logger))
+	r.Use(requestLogger(cfg.Logger))
 	r.Use(middleware.Recoverer)
 
-	r.Get("/healthz", (&HealthChecker{DB: db, Redis: rdb}).ServeHTTP)
+	r.Get("/healthz", (&HealthChecker{DB: cfg.DB, Redis: cfg.Redis}).ServeHTTP)
+
+	bucket := ratelimit.NewTokenBucket(cfg.Redis)
+	ingestLimit := IngestRateLimit(bucket, cfg.IngestRateCapacity, cfg.IngestRatePerSecond)
 
 	r.Route("/v1", func(v chi.Router) {
-		v.Use(APIKeyAuth(db, apiKeyPepper))
+		v.Use(APIKeyAuth(cfg.DB, cfg.APIKeyPepper))
 		v.Get("/ping", handlePing)
-		v.Post("/endpoints", handleCreateEndpoint(db))
-		v.Post("/events", handleIngestEvent(db))
-		v.Get("/events", handleListEvents(db))
-		v.Post("/deliveries/{id}/replay", handleReplayDelivery(db))
+		v.Post("/endpoints", handleCreateEndpoint(cfg.DB, cfg.Blocklist))
+		v.Post("/endpoints/{id}/rotate-secret", handleRotateEndpointSecret(cfg.DB))
+		v.With(ingestLimit).Post("/events", handleIngestEvent(cfg.DB))
+		v.Get("/events", handleListEvents(cfg.DB))
+		v.Post("/deliveries/{id}/replay", handleReplayDelivery(cfg.DB))
 	})
 
 	return r

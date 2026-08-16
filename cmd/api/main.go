@@ -15,6 +15,7 @@ import (
 
 	"github.com/prashantkoirala465/waybill/internal/api"
 	"github.com/prashantkoirala465/waybill/internal/config"
+	"github.com/prashantkoirala465/waybill/internal/ssrf"
 )
 
 func main() {
@@ -55,9 +56,22 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	blocklist, err := ssrf.NewBlocklist(cfg.SSRFAllowedCIDRs)
+	if err != nil {
+		return err
+	}
+
 	srv := &http.Server{
-		Addr:              cfg.APIAddr,
-		Handler:           api.NewRouter(db, rdb, logger, cfg.APIKeyPepper),
+		Addr: cfg.APIAddr,
+		Handler: api.NewRouter(api.RouterConfig{
+			DB:                  db,
+			Redis:               rdb,
+			Logger:              logger,
+			APIKeyPepper:        cfg.APIKeyPepper,
+			Blocklist:           blocklist,
+			IngestRateCapacity:  cfg.IngestRateCapacity,
+			IngestRatePerSecond: cfg.IngestRatePerSecond,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

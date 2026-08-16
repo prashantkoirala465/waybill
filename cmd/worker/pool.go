@@ -67,7 +67,11 @@ func claimOne(ctx context.Context, pool *pgxpool.Pool) (*queue.ClaimedDelivery, 
 
 func dispatchAndRecord(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, client *dispatch.Client, d queue.ClaimedDelivery) {
 	now := time.Now()
-	result := client.Deliver(ctx, d.ID, d.EventID, d.EventType, d.Payload, d.EndpointURL, d.EndpointSecret, now)
+	secrets := []string{d.EndpointSecret}
+	if d.EndpointPreviousSecret != nil && d.EndpointPreviousSecretUntil != nil && now.Before(*d.EndpointPreviousSecretUntil) {
+		secrets = append(secrets, *d.EndpointPreviousSecret)
+	}
+	result := client.Deliver(ctx, d.ID, d.EventID, d.EventType, d.Payload, d.EndpointURL, secrets, now)
 
 	attemptNumber := d.AttemptCount + 1
 	var statusCode *int

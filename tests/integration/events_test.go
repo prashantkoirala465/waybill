@@ -19,7 +19,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/prashantkoirala465/waybill/internal/api"
 	"github.com/prashantkoirala465/waybill/internal/auth"
 	"github.com/prashantkoirala465/waybill/internal/store"
 )
@@ -63,7 +62,7 @@ func TestIngestEvent_FanOutAndIdempotency(t *testing.T) {
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	router := api.NewRouter(pool, rdb, logger, pepper)
+	router := newTestRouter(pool, rdb, logger, pepper, strictBlocklist(t))
 	srv := httptest.NewServer(router)
 	defer srv.Close()
 

@@ -17,25 +17,38 @@ import (
 // actually came from Waybill and wasn't tampered with in transit.
 const SignatureHeader = "Waybill-Signature"
 
-// Sign produces a "t=<unix>,v1=<hex>" header value, HMAC-SHA256 over
-// "<deliveryID>.<unix timestamp>.<body>". Including the timestamp in the
-// signed payload (not just the header) is what lets a verifier reject old
-// signatures as a replay defense — copying the header alone isn't enough to
-// forge a valid signature for a different timestamp.
-func Sign(deliveryID string, body []byte, secret string, now time.Time) string {
+// Sign produces a "t=<unix>,v1=<hex>[,v1=<hex>...]" header value — one v1
+// entry per secret, HMAC-SHA256 over "<deliveryID>.<unix timestamp>.<body>".
+// Including the timestamp in the signed payload (not just the header) is
+// what lets a verifier reject old signatures as a replay defense — copying
+// the header alone isn't enough to forge a valid signature for a different
+// timestamp.
+//
+// More than one secret only ever happens during a rotation grace window
+// (see store.RotateEndpointSecret): signing with both the current and the
+// still-valid previous secret means a receiver's verifier doesn't have to
+// switch over atomically the instant a rotation happens — it can just check
+// whichever v1 entry matches its own secret.
+func Sign(deliveryID string, body []byte, secrets []string, now time.Time) string {
 	ts := now.Unix()
-	signed := fmt.Sprintf("%s.%d.%s", deliveryID, ts, body)
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(signed))
-	return fmt.Sprintf("t=%d,v1=%s", ts, hex.EncodeToString(mac.Sum(nil)))
+	var b strings.Builder
+	fmt.Fprintf(&b, "t=%d", ts)
+	for _, secret := range secrets {
+		signed := fmt.Sprintf("%s.%d.%s", deliveryID, ts, body)
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write([]byte(signed))
+		fmt.Fprintf(&b, ",v1=%s", hex.EncodeToString(mac.Sum(nil)))
+	}
+	return b.String()
 }
 
-// Verify checks a signature header against the delivery it was supposedly
-// sent for. Not used server-side today (that's the receiver's job), but
-// exercised by tests to prove Sign and Verify agree, and available for future
-// admin/replay tooling that needs to double-check a signature.
+// Verify checks a signature header against one secret, accepting if any of
+// the header's v1 entries match. Not used server-side today (that's the
+// receiver's job), but exercised by tests to prove Sign and Verify agree,
+// and available for future admin/replay tooling that needs to double-check
+// a signature.
 func Verify(header, deliveryID string, body []byte, secret string) bool {
-	ts, sig, ok := parseSignatureHeader(header)
+	ts, sigs, ok := parseSignatureHeader(header)
 	if !ok {
 		return false
 	}
@@ -43,10 +56,15 @@ func Verify(header, deliveryID string, body []byte, secret string) bool {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(signed))
 	expected := hex.EncodeToString(mac.Sum(nil))
-	return hmac.Equal([]byte(sig), []byte(expected))
+	for _, sig := range sigs {
+		if hmac.Equal([]byte(sig), []byte(expected)) {
+			return true
+		}
+	}
+	return false
 }
 
-func parseSignatureHeader(header string) (ts, sig string, ok bool) {
+func parseSignatureHeader(header string) (ts string, sigs []string, ok bool) {
 	for _, part := range strings.Split(header, ",") {
 		k, v, found := strings.Cut(part, "=")
 		if !found {
@@ -56,8 +74,8 @@ func parseSignatureHeader(header string) (ts, sig string, ok bool) {
 		case "t":
 			ts = v
 		case "v1":
-			sig = v
+			sigs = append(sigs, v)
 		}
 	}
-	return ts, sig, ts != "" && sig != ""
+	return ts, sigs, ts != "" && len(sigs) > 0
 }
