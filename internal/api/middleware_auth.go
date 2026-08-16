@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -81,7 +80,5 @@ func bearerToken(header string) (string, bool) {
 }
 
 func writeUnauthorized(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusUnauthorized)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid or missing API key"})
+	writeError(w, http.StatusUnauthorized, "invalid or missing API key")
 }

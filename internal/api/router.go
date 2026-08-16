@@ -22,6 +22,9 @@ func NewRouter(db *pgxpool.Pool, rdb *redis.Client, logger *slog.Logger, apiKeyP
 	r.Route("/v1", func(v chi.Router) {
 		v.Use(APIKeyAuth(db, apiKeyPepper))
 		v.Get("/ping", handlePing)
+		v.Post("/endpoints", handleCreateEndpoint(db))
+		v.Post("/events", handleIngestEvent(db))
+		v.Get("/events", handleListEvents(db))
 	})
 
 	return r
