@@ -1,5 +1,8 @@
 # Waybill
 
+[![CI](https://github.com/prashantkoirala465/waybill/actions/workflows/ci.yml/badge.svg)](https://github.com/prashantkoirala465/waybill/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 A reliable webhook delivery service: signed, retried, and observable delivery
 of events from your backend to customer-registered HTTP endpoints.
 
