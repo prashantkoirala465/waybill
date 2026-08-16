@@ -1,0 +1,73 @@
+package config
+
+import (
+	"testing"
+	"time"
+)
+
+func withEnv(t *testing.T, kv map[string]string, fn func()) {
+	t.Helper()
+	for k, v := range kv {
+		t.Setenv(k, v)
+	}
+	fn()
+}
+
+func TestLoad_MissingRequiredVar(t *testing.T) {
+	cases := []string{"DATABASE_URL", "REDIS_URL", "API_KEY_PEPPER"}
+	base := map[string]string{
+		"DATABASE_URL":   "postgres://localhost/db",
+		"REDIS_URL":      "redis://localhost:6379/0",
+		"API_KEY_PEPPER": "pepper",
+	}
+	for _, missing := range cases {
+		t.Run(missing, func(t *testing.T) {
+			env := make(map[string]string, len(base))
+			for k, v := range base {
+				if k != missing {
+					env[k] = v
+				}
+			}
+			withEnv(t, env, func() {
+				if _, err := Load(); err == nil {
+					t.Fatalf("expected error when %s is missing", missing)
+				}
+			})
+		})
+	}
+}
+
+func TestLoad_Defaults(t *testing.T) {
+	withEnv(t, map[string]string{
+		"DATABASE_URL":   "postgres://localhost/db",
+		"REDIS_URL":      "redis://localhost:6379/0",
+		"API_KEY_PEPPER": "pepper",
+	}, func() {
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.APIAddr != ":8080" {
+			t.Errorf("APIAddr = %q, want :8080", cfg.APIAddr)
+		}
+		if cfg.WorkerPollInterval != 500*time.Millisecond {
+			t.Errorf("WorkerPollInterval = %v, want 500ms", cfg.WorkerPollInterval)
+		}
+		if cfg.WorkerConcurrency != 16 {
+			t.Errorf("WorkerConcurrency = %d, want 16", cfg.WorkerConcurrency)
+		}
+	})
+}
+
+func TestLoad_InvalidPollInterval(t *testing.T) {
+	withEnv(t, map[string]string{
+		"DATABASE_URL":         "postgres://localhost/db",
+		"REDIS_URL":            "redis://localhost:6379/0",
+		"API_KEY_PEPPER":       "pepper",
+		"WORKER_POLL_INTERVAL": "not-a-duration",
+	}, func() {
+		if _, err := Load(); err == nil {
+			t.Fatal("expected error for invalid WORKER_POLL_INTERVAL")
+		}
+	})
+}
