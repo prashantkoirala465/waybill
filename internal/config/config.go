@@ -12,17 +12,21 @@ import (
 )
 
 type Config struct {
-	DatabaseURL          string
-	MigrationDatabaseURL string
-	RedisURL             string
-	APIKeyPepper         string
-	APIAddr              string
-	WorkerPollInterval   time.Duration
-	WorkerConcurrency    int
-	DispatchTimeout      time.Duration
-	SSRFAllowedCIDRs     string
-	IngestRateCapacity   float64
-	IngestRatePerSecond  float64
+	DatabaseURL             string
+	MigrationDatabaseURL    string
+	RedisURL                string
+	APIKeyPepper            string
+	APIAddr                 string
+	WorkerPollInterval      time.Duration
+	WorkerConcurrency       int
+	DispatchTimeout         time.Duration
+	SSRFAllowedCIDRs        string
+	IngestRateCapacity      float64
+	IngestRatePerSecond     float64
+	EndpointRateCapacity    float64
+	EndpointRatePerSecond   float64
+	CircuitFailureThreshold int
+	CircuitCooldown         time.Duration
 }
 
 // Load reads configuration from the environment. It silently ignores a
@@ -80,6 +84,30 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	cfg.IngestRatePerSecond = ingestPerSecond
+
+	endpointCapacity, err := parseFloatEnv("ENDPOINT_RATE_LIMIT_CAPACITY", 20)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.EndpointRateCapacity = endpointCapacity
+
+	endpointPerSecond, err := parseFloatEnv("ENDPOINT_RATE_LIMIT_PER_SECOND", 5)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.EndpointRatePerSecond = endpointPerSecond
+
+	circuitThreshold, err := parseIntEnv("CIRCUIT_BREAKER_FAILURE_THRESHOLD", 5)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.CircuitFailureThreshold = circuitThreshold
+
+	circuitCooldown, err := time.ParseDuration(getEnv("CIRCUIT_BREAKER_COOLDOWN", "60s"))
+	if err != nil {
+		return Config{}, fmt.Errorf("invalid CIRCUIT_BREAKER_COOLDOWN: %w", err)
+	}
+	cfg.CircuitCooldown = circuitCooldown
 
 	return cfg, nil
 }

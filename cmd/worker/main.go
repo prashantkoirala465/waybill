@@ -12,6 +12,7 @@ import (
 
 	"github.com/prashantkoirala465/waybill/internal/config"
 	"github.com/prashantkoirala465/waybill/internal/dispatch"
+	"github.com/prashantkoirala465/waybill/internal/ratelimit"
 	"github.com/prashantkoirala465/waybill/internal/ssrf"
 )
 
@@ -60,7 +61,19 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	client := dispatch.NewClient(cfg.DispatchTimeout, blocklist)
-	runPool(ctx, logger, db, client, cfg.WorkerConcurrency, cfg.WorkerPollInterval)
+
+	runPool(ctx, deps{
+		logger:           logger,
+		pool:             db,
+		client:           client,
+		limiter:          ratelimit.NewTokenBucket(rdb),
+		breaker:          dispatch.NewCircuitBreaker(rdb),
+		pollInterval:     cfg.WorkerPollInterval,
+		endpointCapacity: cfg.EndpointRateCapacity,
+		endpointPerSec:   cfg.EndpointRatePerSecond,
+		circuitThreshold: cfg.CircuitFailureThreshold,
+		circuitCooldown:  cfg.CircuitCooldown,
+	}, cfg.WorkerConcurrency)
 
 	logger.Info("worker shutting down")
 	return nil

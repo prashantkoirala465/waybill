@@ -70,6 +70,18 @@ func TestLoad_Defaults(t *testing.T) {
 		if cfg.IngestRatePerSecond != 10 {
 			t.Errorf("IngestRatePerSecond = %v, want 10", cfg.IngestRatePerSecond)
 		}
+		if cfg.EndpointRateCapacity != 20 {
+			t.Errorf("EndpointRateCapacity = %v, want 20", cfg.EndpointRateCapacity)
+		}
+		if cfg.EndpointRatePerSecond != 5 {
+			t.Errorf("EndpointRatePerSecond = %v, want 5", cfg.EndpointRatePerSecond)
+		}
+		if cfg.CircuitFailureThreshold != 5 {
+			t.Errorf("CircuitFailureThreshold = %d, want 5", cfg.CircuitFailureThreshold)
+		}
+		if cfg.CircuitCooldown != 60*time.Second {
+			t.Errorf("CircuitCooldown = %v, want 60s", cfg.CircuitCooldown)
+		}
 	})
 }
 
