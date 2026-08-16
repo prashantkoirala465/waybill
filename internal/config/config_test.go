@@ -22,12 +22,14 @@ func TestLoad_MissingRequiredVar(t *testing.T) {
 	}
 	for _, missing := range cases {
 		t.Run(missing, func(t *testing.T) {
+			// The CI job sets these at job level, so t.Setenv them all here —
+			// omitting `missing` from the map would leave the ambient CI value
+			// in place instead of actually testing the missing-var path.
 			env := make(map[string]string, len(base))
 			for k, v := range base {
-				if k != missing {
-					env[k] = v
-				}
+				env[k] = v
 			}
+			env[missing] = ""
 			withEnv(t, env, func() {
 				if _, err := Load(); err == nil {
 					t.Fatalf("expected error when %s is missing", missing)

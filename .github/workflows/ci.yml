@@ -14,9 +14,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
-      - uses: golangci/golangci-lint-action@v6
-        with:
-          version: latest
+      # golangci-lint-action bundles its own binary, which lags behind the Go
+      # toolchain this module targets (go.mod's `go` directive) and refuses to
+      # run against a newer one. `go run` always resolves through our own
+      # toolchain instead, so it can never fall behind — same reasoning as the
+      # security job's gosec/govulncheck invocations below.
+      - run: go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest run ./...
 
   vet:
     runs-on: ubuntu-latest
