@@ -98,3 +98,12 @@ func ReplayDelivery(ctx context.Context, tx pgx.Tx, applicationID, originalDeliv
 	), &d)
 	return d, err
 }
+
+// CountPendingDeliveries must run inside a bypass transaction — it's a
+// cross-tenant aggregate for the worker's periodic gauge sample, not a
+// customer-facing query.
+func CountPendingDeliveries(ctx context.Context, tx pgx.Tx) (int, error) {
+	var count int
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM deliveries WHERE status = 'pending'`).Scan(&count)
+	return count, err
+}

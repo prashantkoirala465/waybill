@@ -3,12 +3,16 @@ package api
 import (
 	"log/slog"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/prashantkoirala465/waybill/internal/metrics"
 	"github.com/prashantkoirala465/waybill/internal/ratelimit"
 	"github.com/prashantkoirala465/waybill/internal/ssrf"
 )
@@ -28,9 +32,11 @@ func NewRouter(cfg RouterConfig) http.Handler {
 
 	r.Use(middleware.RequestID)
 	r.Use(requestLogger(cfg.Logger))
+	r.Use(requestMetrics)
 	r.Use(middleware.Recoverer)
 
 	r.Get("/healthz", (&HealthChecker{DB: cfg.DB, Redis: cfg.Redis}).ServeHTTP)
+	r.Handle("/metrics", promhttp.Handler())
 
 	bucket := ratelimit.NewTokenBucket(cfg.Redis)
 	ingestLimit := IngestRateLimit(bucket, cfg.IngestRateCapacity, cfg.IngestRatePerSecond)
@@ -64,4 +70,28 @@ func requestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			)
 		})
 	}
+}
+
+// requestMetrics records the same route pattern chi resolved (e.g.
+// "/v1/endpoints/{id}/rotate-secret"), not the raw request path — the
+// latter would create a new label value per distinct endpoint/delivery ID,
+// exactly the unbounded-cardinality trap internal/metrics' package doc
+// warns about. The pattern is only fully known after routing completes, so
+// it's read after next.ServeHTTP returns, same as requestLogger reads the
+// response status.
+func requestMetrics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		next.ServeHTTP(ww, r)
+		duration := time.Since(start).Seconds()
+
+		route := chi.RouteContext(r.Context()).RoutePattern()
+		if route == "" {
+			route = "unmatched"
+		}
+
+		metrics.HTTPRequestsTotal.WithLabelValues(r.Method, route, strconv.Itoa(ww.Status())).Inc()
+		metrics.HTTPRequestDuration.WithLabelValues(r.Method, route).Observe(duration)
+	})
 }

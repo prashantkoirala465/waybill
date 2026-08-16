@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/prashantkoirala465/waybill/internal/metrics"
 	"github.com/prashantkoirala465/waybill/internal/ratelimit"
 )
 
@@ -22,6 +23,7 @@ func IngestRateLimit(bucket *ratelimit.TokenBucket, capacity, refillPerSecond fl
 				return
 			}
 			if !allowed {
+				metrics.IngestRateLimitRejectionsTotal.Inc()
 				writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
 				return
 			}

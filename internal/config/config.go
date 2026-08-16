@@ -12,21 +12,24 @@ import (
 )
 
 type Config struct {
-	DatabaseURL             string
-	MigrationDatabaseURL    string
-	RedisURL                string
-	APIKeyPepper            string
-	APIAddr                 string
-	WorkerPollInterval      time.Duration
-	WorkerConcurrency       int
-	DispatchTimeout         time.Duration
-	SSRFAllowedCIDRs        string
-	IngestRateCapacity      float64
-	IngestRatePerSecond     float64
-	EndpointRateCapacity    float64
-	EndpointRatePerSecond   float64
-	CircuitFailureThreshold int
-	CircuitCooldown         time.Duration
+	DatabaseURL              string
+	MigrationDatabaseURL     string
+	RedisURL                 string
+	APIKeyPepper             string
+	APIAddr                  string
+	WorkerPollInterval       time.Duration
+	WorkerConcurrency        int
+	DispatchTimeout          time.Duration
+	SSRFAllowedCIDRs         string
+	IngestRateCapacity       float64
+	IngestRatePerSecond      float64
+	EndpointRateCapacity     float64
+	EndpointRatePerSecond    float64
+	CircuitFailureThreshold  int
+	CircuitCooldown          time.Duration
+	MetricsAddr              string
+	OTelExporter             string
+	OTelExporterOTLPEndpoint string
 }
 
 // Load reads configuration from the environment. It silently ignores a
@@ -108,6 +111,10 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("invalid CIRCUIT_BREAKER_COOLDOWN: %w", err)
 	}
 	cfg.CircuitCooldown = circuitCooldown
+
+	cfg.MetricsAddr = getEnv("METRICS_ADDR", ":9091")
+	cfg.OTelExporter = getEnv("OTEL_EXPORTER", "")
+	cfg.OTelExporterOTLPEndpoint = getEnv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 
 	return cfg, nil
 }

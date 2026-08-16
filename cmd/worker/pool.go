@@ -9,8 +9,12 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 
 	"github.com/prashantkoirala465/waybill/internal/dispatch"
+	"github.com/prashantkoirala465/waybill/internal/metrics"
+	"github.com/prashantkoirala465/waybill/internal/observability"
 	"github.com/prashantkoirala465/waybill/internal/queue"
 	"github.com/prashantkoirala465/waybill/internal/ratelimit"
 	"github.com/prashantkoirala465/waybill/internal/store"
@@ -98,6 +102,14 @@ func claimOne(ctx context.Context, pool *pgxpool.Pool) (*queue.ClaimedDelivery, 
 // CircuitBreaker.Report) — reporting a skip as a failure would keep
 // resetting its own cooldown.
 func dispatchAndRecord(ctx context.Context, d deps, claimed queue.ClaimedDelivery) {
+	ctx, span := observability.Tracer.Start(ctx, "waybill.dispatch_delivery")
+	defer span.End()
+	span.SetAttributes(
+		attribute.String("waybill.delivery_id", claimed.ID),
+		attribute.String("waybill.endpoint_id", claimed.EndpointID),
+		attribute.String("waybill.event_type", claimed.EventType),
+	)
+
 	now := time.Now()
 	var result dispatch.Result
 	var dispatched bool
@@ -107,6 +119,7 @@ func dispatchAndRecord(ctx context.Context, d deps, claimed queue.ClaimedDeliver
 	case err != nil:
 		result = dispatch.Result{Err: err}
 	case !allowed:
+		metrics.CircuitBreakerSkipsTotal.Inc()
 		result = dispatch.Result{Err: errors.New("circuit breaker open for this endpoint")}
 	default:
 		rlAllowed, rlErr := d.limiter.Allow(ctx, "ratelimit:endpoint:"+claimed.EndpointID, d.endpointCapacity, d.endpointPerSec)
@@ -114,6 +127,7 @@ func dispatchAndRecord(ctx context.Context, d deps, claimed queue.ClaimedDeliver
 		case rlErr != nil:
 			result = dispatch.Result{Err: rlErr}
 		case !rlAllowed:
+			metrics.EndpointRateLimitSkipsTotal.Inc()
 			result = dispatch.Result{Err: errors.New("rate limit exceeded for this endpoint")}
 		default:
 			dispatched = true
@@ -122,10 +136,15 @@ func dispatchAndRecord(ctx context.Context, d deps, claimed queue.ClaimedDeliver
 				secrets = append(secrets, *claimed.EndpointPreviousSecret)
 			}
 			result = d.client.Deliver(ctx, claimed.ID, claimed.EventID, claimed.EventType, claimed.Payload, claimed.EndpointURL, secrets, now)
+			metrics.DeliveryDispatchDuration.Observe(result.Duration.Seconds())
 		}
 	}
 
 	success := result.Success()
+	span.SetAttributes(attribute.Bool("waybill.dispatched", dispatched), attribute.Bool("waybill.success", success))
+	if result.Err != nil {
+		span.SetStatus(codes.Error, result.Err.Error())
+	}
 
 	if dispatched {
 		if err := d.breaker.Report(ctx, claimed.EndpointID, success, d.circuitThreshold, circuitStateTTL); err != nil {
@@ -169,6 +188,15 @@ func dispatchAndRecord(ctx context.Context, d deps, claimed queue.ClaimedDeliver
 		return
 	}
 
+	switch {
+	case success:
+		metrics.DeliveryAttemptsTotal.WithLabelValues("success").Inc()
+	case retry:
+		metrics.DeliveryAttemptsTotal.WithLabelValues("failure").Inc()
+	default:
+		metrics.DeliveryAttemptsTotal.WithLabelValues("dead_lettered").Inc()
+	}
+
 	d.logger.Info("delivery attempt",
 		"delivery_id", claimed.ID,
 		"endpoint_id", claimed.EndpointID,
@@ -186,5 +214,32 @@ func sleepOrDone(ctx context.Context, d time.Duration) {
 	select {
 	case <-ctx.Done():
 	case <-time.After(d):
+	}
+}
+
+// runPendingGauge samples the pending-delivery count on an interval rather
+// than on every claim — it's a dashboard signal, not something any code path
+// needs synchronously, so paying a query per sample instead of per dispatch
+// is the right trade.
+func runPendingGauge(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			var count int
+			err := store.WithBypassTx(ctx, pool, func(tx pgx.Tx) error {
+				var err error
+				count, err = store.CountPendingDeliveries(ctx, tx)
+				return err
+			})
+			if err != nil {
+				logger.Error("pending deliveries gauge sample failed", "error", err)
+				continue
+			}
+			metrics.PendingDeliveriesGauge.Set(float64(count))
+		}
 	}
 }

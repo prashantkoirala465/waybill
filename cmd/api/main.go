@@ -15,6 +15,7 @@ import (
 
 	"github.com/prashantkoirala465/waybill/internal/api"
 	"github.com/prashantkoirala465/waybill/internal/config"
+	"github.com/prashantkoirala465/waybill/internal/observability"
 	"github.com/prashantkoirala465/waybill/internal/ssrf"
 )
 
@@ -35,6 +36,12 @@ func run(logger *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	shutdownTracing, err := observability.ConfigureTracing(ctx, "waybill-api", cfg.OTelExporter, cfg.OTelExporterOTLPEndpoint)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = shutdownTracing(context.Background()) }()
 
 	db, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {

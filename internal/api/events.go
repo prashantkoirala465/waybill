@@ -8,7 +8,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 
+	"github.com/prashantkoirala465/waybill/internal/metrics"
+	"github.com/prashantkoirala465/waybill/internal/observability"
 	"github.com/prashantkoirala465/waybill/internal/store"
 )
 
@@ -45,39 +49,56 @@ func toEventResponse(e store.Event) eventResponse {
 // docs ADR-0001 on why the queue is Postgres itself, not a second broker).
 func handleIngestEvent(pool *pgxpool.Pool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		applicationID, _ := ApplicationIDFromContext(r.Context())
+		ctx, span := observability.Tracer.Start(r.Context(), "waybill.ingest_event")
+		defer span.End()
+
+		applicationID, _ := ApplicationIDFromContext(ctx)
 
 		var req ingestEventRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			span.SetStatus(codes.Error, "invalid JSON body")
 			writeError(w, http.StatusBadRequest, "invalid JSON body")
 			return
 		}
 		if req.Type == "" {
+			span.SetStatus(codes.Error, "type is required")
 			writeError(w, http.StatusBadRequest, "type is required")
 			return
 		}
 		if len(req.Payload) == 0 {
 			req.Payload = json.RawMessage("{}")
 		}
+		span.SetAttributes(attribute.String("waybill.event_type", req.Type))
 
 		var event store.Event
 		var duplicate bool
 		var deliveriesCreated int
-		err := store.WithTenantTx(r.Context(), pool, applicationID, func(tx pgx.Tx) error {
+		err := store.WithTenantTx(ctx, pool, applicationID, func(tx pgx.Tx) error {
 			var err error
-			event, duplicate, err = store.IngestEvent(r.Context(), tx, applicationID, req.Type, req.IdempotencyKey, req.Payload)
+			event, duplicate, err = store.IngestEvent(ctx, tx, applicationID, req.Type, req.IdempotencyKey, req.Payload)
 			if err != nil {
 				return err
 			}
 			if duplicate {
 				return nil
 			}
-			deliveriesCreated, err = store.FanOutDeliveries(r.Context(), tx, applicationID, event.ID, event.EventType)
+			deliveriesCreated, err = store.FanOutDeliveries(ctx, tx, applicationID, event.ID, event.EventType)
 			return err
 		})
 		if err != nil {
+			span.SetStatus(codes.Error, err.Error())
 			writeError(w, http.StatusInternalServerError, "internal error")
 			return
+		}
+
+		span.SetAttributes(
+			attribute.String("waybill.event_id", event.ID),
+			attribute.Bool("waybill.duplicate", duplicate),
+			attribute.Int("waybill.deliveries_created", deliveriesCreated),
+		)
+		if !duplicate {
+			metrics.EventsIngestedTotal.Inc()
+			metrics.DeliveriesCreatedTotal.Add(float64(deliveriesCreated))
 		}
 
 		resp := toEventResponse(event)
