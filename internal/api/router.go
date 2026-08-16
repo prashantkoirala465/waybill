@@ -25,6 +25,7 @@ func NewRouter(db *pgxpool.Pool, rdb *redis.Client, logger *slog.Logger, apiKeyP
 		v.Post("/endpoints", handleCreateEndpoint(db))
 		v.Post("/events", handleIngestEvent(db))
 		v.Get("/events", handleListEvents(db))
+		v.Post("/deliveries/{id}/replay", handleReplayDelivery(db))
 	})
 
 	return r

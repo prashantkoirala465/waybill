@@ -80,14 +80,26 @@ func dispatchAndRecord(ctx context.Context, logger *slog.Logger, pool *pgxpool.P
 	}
 	success := result.Success()
 
+	var retry bool
+	var backoff time.Duration
+	var nextAttemptAt time.Time
+	if !success {
+		retry, backoff = dispatch.NextOutcome(attemptNumber)
+		nextAttemptAt = time.Now().Add(backoff)
+	}
+
 	err := store.WithBypassTx(ctx, pool, func(tx pgx.Tx) error {
 		if err := store.RecordDeliveryAttempt(ctx, tx, d.ApplicationID, d.ID, attemptNumber, statusCode, errMsg, int(result.Duration.Milliseconds())); err != nil {
 			return err
 		}
-		if success {
-			return store.MarkDeliverySucceeded(ctx, tx, d.ID)
+		switch {
+		case success:
+			return store.MarkDeliverySucceeded(ctx, tx, d.ID, attemptNumber)
+		case retry:
+			return store.MarkDeliveryRetrying(ctx, tx, d.ID, attemptNumber, nextAttemptAt)
+		default:
+			return store.MarkDeliveryDeadLettered(ctx, tx, d.ID, attemptNumber)
 		}
-		return store.MarkDeliveryFailed(ctx, tx, d.ID)
 	})
 	if err != nil {
 		logger.Error("record delivery outcome failed", "delivery_id", d.ID, "error", err)
@@ -97,8 +109,11 @@ func dispatchAndRecord(ctx context.Context, logger *slog.Logger, pool *pgxpool.P
 	logger.Info("delivery attempt",
 		"delivery_id", d.ID,
 		"endpoint_id", d.EndpointID,
+		"attempt_number", attemptNumber,
 		"success", success,
 		"status_code", statusCode,
+		"retry", retry,
+		"backoff", backoff,
 		"duration_ms", result.Duration.Milliseconds(),
 	)
 }

@@ -2,9 +2,31 @@ package store
 
 import (
 	"context"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+type Delivery struct {
+	ID            string
+	ApplicationID string
+	EventID       string
+	EndpointID    string
+	Status        string
+	AttemptCount  int
+	NextAttemptAt time.Time
+	LastAttemptAt *time.Time
+	CreatedAt     time.Time
+}
+
+const deliveryColumns = "id, application_id, event_id, endpoint_id, status, attempt_count, next_attempt_at, last_attempt_at, created_at"
+
+func scanDelivery(row pgx.Row, d *Delivery) error {
+	return row.Scan(
+		&d.ID, &d.ApplicationID, &d.EventID, &d.EndpointID, &d.Status,
+		&d.AttemptCount, &d.NextAttemptAt, &d.LastAttemptAt, &d.CreatedAt,
+	)
+}
 
 // RecordDeliveryAttempt inserts an audit row for one dispatch attempt.
 // statusCode is nil when the request never got a response at all (DNS
@@ -22,24 +44,57 @@ func RecordDeliveryAttempt(
 	return err
 }
 
-// MarkDeliverySucceeded and MarkDeliveryFailed both leave the delivery in a
-// terminal state — Phase 3 proves the claim-dispatch-record pipeline works
-// end to end with a single attempt. Backoff scheduling (failed -> pending
-// again with a future next_attempt_at) and dead-lettering after a max
-// attempt count land in Phase 4.
-
-func MarkDeliverySucceeded(ctx context.Context, tx pgx.Tx, deliveryID string) error {
+func MarkDeliverySucceeded(ctx context.Context, tx pgx.Tx, deliveryID string, attemptNumber int) error {
 	_, err := tx.Exec(ctx,
-		`UPDATE deliveries SET status = 'succeeded', attempt_count = attempt_count + 1 WHERE id = $1`,
-		deliveryID,
+		`UPDATE deliveries SET status = 'succeeded', attempt_count = $2 WHERE id = $1`,
+		deliveryID, attemptNumber,
 	)
 	return err
 }
 
-func MarkDeliveryFailed(ctx context.Context, tx pgx.Tx, deliveryID string) error {
+// MarkDeliveryRetrying puts the delivery back to pending with a future
+// next_attempt_at — the SKIP LOCKED claim query in internal/queue only picks
+// up rows where next_attempt_at <= now(), so this is what actually enforces
+// the backoff delay computed by dispatch.NextBackoff.
+func MarkDeliveryRetrying(ctx context.Context, tx pgx.Tx, deliveryID string, attemptNumber int, nextAttemptAt time.Time) error {
 	_, err := tx.Exec(ctx,
-		`UPDATE deliveries SET status = 'failed', attempt_count = attempt_count + 1 WHERE id = $1`,
-		deliveryID,
+		`UPDATE deliveries SET status = 'pending', attempt_count = $2, next_attempt_at = $3 WHERE id = $1`,
+		deliveryID, attemptNumber, nextAttemptAt,
 	)
 	return err
+}
+
+func MarkDeliveryDeadLettered(ctx context.Context, tx pgx.Tx, deliveryID string, attemptNumber int) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE deliveries SET status = 'dead_lettered', attempt_count = $2 WHERE id = $1`,
+		deliveryID, attemptNumber,
+	)
+	return err
+}
+
+// ReplayDelivery creates a fresh delivery row for the same (event, endpoint)
+// pair a prior delivery targeted, rather than resetting the original row —
+// the original's delivery_attempts history (and its own terminal status,
+// e.g. dead_lettered) stays intact as a record of what actually happened.
+// Must run inside a tenant-scoped transaction: the WHERE application_id
+// clause plus RLS is what stops a caller from replaying a delivery it
+// doesn't own by guessing an ID.
+func ReplayDelivery(ctx context.Context, tx pgx.Tx, applicationID, originalDeliveryID string) (Delivery, error) {
+	var eventID, endpointID string
+	err := tx.QueryRow(ctx,
+		`SELECT event_id, endpoint_id FROM deliveries WHERE id = $1 AND application_id = $2`,
+		originalDeliveryID, applicationID,
+	).Scan(&eventID, &endpointID)
+	if err != nil {
+		return Delivery{}, err
+	}
+
+	var d Delivery
+	err = scanDelivery(tx.QueryRow(ctx,
+		`INSERT INTO deliveries (application_id, event_id, endpoint_id, status, next_attempt_at)
+		 VALUES ($1, $2, $3, 'pending', now())
+		 RETURNING `+deliveryColumns,
+		applicationID, eventID, endpointID,
+	), &d)
+	return d, err
 }
