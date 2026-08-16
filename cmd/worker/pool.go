@@ -36,6 +36,11 @@ type deps struct {
 	endpointPerSec   float64
 	circuitThreshold int
 	circuitCooldown  time.Duration
+
+	// dispatchGrace bounds how long an in-flight dispatch is allowed to run
+	// past a shutdown signal — see workerLoop's doc for why it deliberately
+	// isn't tied to the shutdown context.
+	dispatchGrace time.Duration
 }
 
 const circuitStateTTL = 24 * time.Hour
@@ -57,6 +62,13 @@ func runPool(ctx context.Context, d deps, concurrency int) {
 	wg.Wait()
 }
 
+// workerLoop stops claiming new work as soon as ctx is cancelled (checked at
+// the top of every iteration), but a delivery already claimed runs to
+// completion on a detached context instead of being aborted mid-dispatch —
+// a shutdown signal shouldn't turn a delivery that was about to succeed into
+// a recorded failure. dispatchGrace bounds that detached context so a stuck
+// dispatch still can't hang the process forever; runPool's WaitGroup is what
+// makes the process actually wait for it before exiting.
 func workerLoop(ctx context.Context, d deps, workerID int) {
 	for {
 		if ctx.Err() != nil {
@@ -74,7 +86,9 @@ func workerLoop(ctx context.Context, d deps, workerID int) {
 			continue
 		}
 
-		dispatchAndRecord(ctx, d, *claimed)
+		dispatchCtx, cancel := context.WithTimeout(context.Background(), d.dispatchGrace)
+		dispatchAndRecord(dispatchCtx, d, *claimed)
+		cancel()
 	}
 }
 

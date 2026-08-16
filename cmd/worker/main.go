@@ -90,6 +90,17 @@ func run(logger *slog.Logger) error {
 	}
 	client := dispatch.NewClient(cfg.DispatchTimeout, blocklist)
 
+	go func() {
+		<-ctx.Done()
+		logger.Info("shutdown signal received, draining in-flight deliveries")
+	}()
+
+	// A claimed-but-not-yet-dispatched delivery gets its own detached context
+	// bounded by this — see workerLoop's doc for why that context is
+	// deliberately not derived from ctx. A few seconds of margin over the
+	// dispatch timeout itself covers the DB write that records the outcome.
+	dispatchGrace := cfg.DispatchTimeout + 5*time.Second
+
 	runPool(ctx, deps{
 		logger:           logger,
 		pool:             db,
@@ -101,6 +112,7 @@ func run(logger *slog.Logger) error {
 		endpointPerSec:   cfg.EndpointRatePerSecond,
 		circuitThreshold: cfg.CircuitFailureThreshold,
 		circuitCooldown:  cfg.CircuitCooldown,
+		dispatchGrace:    dispatchGrace,
 	}, cfg.WorkerConcurrency)
 
 	logger.Info("worker shutting down")

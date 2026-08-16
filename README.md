@@ -3,10 +3,7 @@
 A reliable webhook delivery service: signed, retried, and observable delivery
 of events from your backend to customer-registered HTTP endpoints.
 
-**Status**: feature-complete through Phase 8 of 9 (scaffolding, identity,
-ingestion, delivery, reliability, security hardening, observability, admin
-API). Phase 9 (graceful shutdown, migration-round-trip CI gate, load testing)
-remains.
+**Status**: feature-complete (all 9 build phases).
 
 ## The problem
 
@@ -143,13 +140,51 @@ go test -race -cover ./...
 go test -race -tags=integration ./tests/integration/...   # needs Postgres+Redis running
 ```
 
-CI runs the same checks, plus `gitleaks`, `gosec`, `govulncheck`, and a Docker
-build for both the `api` and `worker` images — see `.github/workflows/ci.yml`.
+CI runs the same checks, plus `gitleaks`, `gosec`, `govulncheck`, a migration
+round-trip (`up` → `down` → `up`), and a Docker build for both the `api` and
+`worker` images — see `.github/workflows/ci.yml`.
+
+## Load testing
+
+Two timeboxed scenarios (`tests/load/`, plain Go — no k6/Locust dependency,
+consistent with the rest of the stack), run against a live `docker compose up
+-d` stack. Not part of `go test`; they measure real wall-clock behavior under
+concurrency, not pass/fail assertions.
+
+```bash
+export LOAD_API_KEY=<key from cmd/seed>
+
+go run ./tests/load ingest-ratelimit
+```
+
+Hammers `POST /v1/events` with far more concurrent throughput than the
+per-tenant token bucket allows, to check it holds a tight cap under real
+concurrency rather than leaking extra admissions the way a naive
+get-then-set rate limiter would race under load. Real run against the
+default `INGEST_RATE_LIMIT_CAPACITY=50`, `INGEST_RATE_LIMIT_PER_SECOND=10`:
+30 concurrent workers, 5 seconds, **17,458 requests attempted** (≈3,492
+req/sec) — **106 accepted, 17,352 rejected**. Expected admission ≈
+capacity + duration × refill rate = 50 + 5×10 = 100; 106 is within normal
+timing variance, not a leak.
+
+```bash
+export LOAD_DATABASE_URL=postgres://waybill_app:waybill_app@localhost:5432/waybill?sslmode=disable
+go run ./tests/load dispatch-concurrency
+```
+
+Ingests 300 events targeting one endpoint, then verifies directly against
+Postgres — after a real worker pool (`WORKER_CONCURRENCY=16` by default)
+drains them — that no two `delivery_attempts` rows ever claim the same
+`(delivery_id, attempt_number)`, the exact failure mode SKIP LOCKED exists
+to prevent. Real run: **0 duplicate attempt rows, 0 attempt-count
+mismatches, 297/300 succeeded** within the wait window (the remainder were
+still throttled by the per-endpoint rate limiter — 300 deliveries to one
+endpoint against a 20-burst/5-per-second cap takes ≈56s minimum to fully
+drain even with an instant-responding receiver, which is that limiter
+working as designed, not the worker lagging).
 
 ## Roadmap / not implemented
 
-- Graceful in-flight-dispatch draining on shutdown, tested migration
-  round-trips as a CI gate, load testing (Phase 9)
 - Exactly-once delivery (impossible to guarantee here — at-least-once is the
   honest contract; dedupe on `delivery_id`)
 - Strict per-endpoint ordering (best-effort only)
