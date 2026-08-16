@@ -25,6 +25,22 @@ services:
       timeout: 5s
       retries: 10
 
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: migrate
+    env_file:
+      - .env
+    environment:
+      MIGRATION_DATABASE_URL: postgres://waybill:waybill@postgres:5432/waybill?sslmode=disable
+      DATABASE_URL: postgres://waybill_app:waybill_app@postgres:5432/waybill?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["up"]
+
   api:
     build:
       context: .
@@ -34,13 +50,12 @@ services:
       - .env
     environment:
       DATABASE_URL: postgres://waybill_app:waybill_app@postgres:5432/waybill?sslmode=disable
-      MIGRATION_DATABASE_URL: postgres://waybill:waybill@postgres:5432/waybill?sslmode=disable
       REDIS_URL: redis://redis:6379/0
     ports:
       - "8080:8080"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 
@@ -55,8 +70,8 @@ services:
       DATABASE_URL: postgres://waybill_app:waybill_app@postgres:5432/waybill?sslmode=disable
       REDIS_URL: redis://redis:6379/0
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
 

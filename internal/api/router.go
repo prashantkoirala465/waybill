@@ -10,7 +10,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-func NewRouter(db *pgxpool.Pool, rdb *redis.Client, logger *slog.Logger) http.Handler {
+func NewRouter(db *pgxpool.Pool, rdb *redis.Client, logger *slog.Logger, apiKeyPepper string) http.Handler {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
@@ -18,6 +18,11 @@ func NewRouter(db *pgxpool.Pool, rdb *redis.Client, logger *slog.Logger) http.Ha
 	r.Use(middleware.Recoverer)
 
 	r.Get("/healthz", (&HealthChecker{DB: db, Redis: rdb}).ServeHTTP)
+
+	r.Route("/v1", func(v chi.Router) {
+		v.Use(APIKeyAuth(db, apiKeyPepper))
+		v.Get("/ping", handlePing)
+	})
 
 	return r
 }

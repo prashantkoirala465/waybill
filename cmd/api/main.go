@@ -57,7 +57,7 @@ func run(logger *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              cfg.APIAddr,
-		Handler:           api.NewRouter(db, rdb, logger),
+		Handler:           api.NewRouter(db, rdb, logger, cfg.APIKeyPepper),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
